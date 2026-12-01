@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { enqueueSessionManualText, enqueueSessionMediaIfRequired, enqueueSessionTextIfRequired, getSessionOriginLineForConversation, rejectUnsupportedSessionTransport } from './session-transport-guard';
+import { withSessionCommand } from './session-command-context';
 
 function dbWith(result: { data: unknown; error: unknown }) {
   const query = {
@@ -25,6 +26,19 @@ afterEach(() => {
 });
 
 describe('enqueueSessionTextIfRequired', () => {
+  it('keeps prepared followups on the new linked number after an explicit manual opening', async () => {
+    process.env.MULTICHANNEL_WHATSAPP_SESSION_BRIDGE_ENABLED = 'true';
+    process.env.MULTICHANNEL_WHATSAPP_SESSION_SEND_ENABLED = 'true';
+    const source={id:'in',sender_type:'customer',created_at:'2026-11-30T18:00:00Z',whatsapp_session_line_key:'WA-OLD'};
+    const outgoing={id:'out',sender_type:'agent',created_at:'2026-11-30T18:01:00Z',whatsapp_session_line_key:'WA-NEW'};
+    const db=dbWith({data:source,error:null});
+    db.query.maybeSingle.mockResolvedValueOnce({data:source,error:null})
+      .mockResolvedValueOnce({data:source,error:null}).mockResolvedValueOnce({data:outgoing,error:null});
+    const client={...db,rpc:vi.fn().mockResolvedValue({data:{message_id:'waweb-job:next'},error:null})};
+    await withSessionCommand({accountId:'account',conversationId:'conversation',requestId:'command'},()=>
+      enqueueSessionTextIfRequired(client as never,{accountId:'account',conversationId:'conversation',text:'Pregunta siguiente'}));
+    expect(client.rpc).toHaveBeenCalledWith('enqueue_whatsapp_session_command',expect.objectContaining({p_line_key:'WA-NEW'}));
+  });
   function enqueueDb(sourceResult: { data: unknown; error: unknown }, queueResult = { data: { message_id: 'waweb-job:abc' }, error: null }, receiptResult = { data: { provider_message_id: 'inbound-provider-id' }, error: null }) {
     const query = {
       select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), not: vi.fn().mockReturnThis(),

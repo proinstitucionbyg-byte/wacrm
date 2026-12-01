@@ -71,7 +71,9 @@ export async function enqueueSessionTextIfRequired(
   if (command) {
     if (command.accountId !== args.accountId) throw Error('El bloque pertenece a otra cuenta.');
     if (process.env.MULTICHANNEL_WHATSAPP_SESSION_SEND_ENABLED !== 'true') throw Error('La salida de WhatsApp vinculado aún no está habilitada.');
-    const senderLine = lineKey ?? await getSessionOriginLineForConversation(db, args.conversationId);
+    // A delivered manual opening may have moved this chat to another linked
+    // number. Keep that selected outgoing route instead of the old inbound.
+    const senderLine = await getSessionOriginLineForConversation(db, args.conversationId);
     if (senderLine) {
       const dedupKey = createHash('sha256').update(args.idempotencyKey ?? command.requestId + '\0' + args.text + '\0' + JSON.stringify(args.media ?? args.menuOptions ?? null)).digest('hex');
       const {data, error} = await db.rpc('enqueue_whatsapp_session_command', {p_account_id: args.accountId, p_conversation_id: args.conversationId, p_line_key: senderLine, p_command_id: command.requestId, p_body: args.text, p_dedup_key: dedupKey, p_media: args.media ?? null, p_options: args.menuOptions ?? null});
