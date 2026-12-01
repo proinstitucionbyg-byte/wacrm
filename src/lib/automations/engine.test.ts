@@ -848,6 +848,9 @@ describe('run_automation chaining', () => {
       ],
     };
     await runAutomationById({ accountId: ACCOUNT, automationId: 'a1', contactId: 'c1', conversationId: 'chat' });
+    expect(vi.mocked(engineSendText).mock.calls.map(([input]) => input.text)).toEqual([
+      'Material solicitado', '¿Activamos tu promoción?',
+    ]);
     expect(h.state.pendingInserts).toEqual(expect.arrayContaining([
       expect.objectContaining({ automation_id: 'a2', next_step_position: 3, status: 'pending' }),
     ]));
