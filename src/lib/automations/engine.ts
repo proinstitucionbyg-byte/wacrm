@@ -1676,9 +1676,13 @@ case 'send_media': {
 
       let responseEnd: number | undefined
       if (hasRange && isCourseDetour(args.automation)
-          && (args.automation.trigger_config as Record<string,unknown>)?.course_response_only === true) {
+          && (args.automation.trigger_config as Record<string,unknown>)?.course_response_only === true
+          && args.context.course_checkpoint?.pending_ids.length) {
         // Answer only the requested material, then restore the exact saved cursor.
         // Never launch the remainder of a course as a second independent journey.
+        // Without a saved journey (for example after a failed delivery), the
+        // selected range must retain its questions and waits: there is no
+        // checkpoint to restore after a response-only child finishes.
         const checkpoint = args.context.course_checkpoint
         if (checkpoint?.pending_ids.length) {
           const { data: saved, error: savedError } = await db.from('automation_pending_executions')

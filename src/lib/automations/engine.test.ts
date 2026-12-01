@@ -826,6 +826,34 @@ describe('run_automation chaining', () => {
     expect(h.state.updateCalls).toHaveLength(2);
   });
 
+  it('keeps the question and timed continuation when a material reply has no saved course to restore', async () => {
+    h.state.owned = { id: 'c1' };
+    h.state.automations = [
+      { ...automationWithUpdateStep(), name: 'Clase solicitada',
+        trigger_config: { course_detour: true, course_response_only: true } },
+      { ...automationWithUpdateStep(), id: 'a2', name: 'Curso guardado' },
+    ];
+    h.state.stepsByAutomationId = {
+      a1: [{ id: 'link', automation_id: 'a1', step_type: 'run_automation', position: 0,
+        parent_step_id: null, step_config: { automation_id: 'a2', start_step: 1, end_step: 4 } }],
+      a2: [
+        { id: 'material', automation_id: 'a2', step_type: 'send_message', position: 0,
+          parent_step_id: null, step_config: { text: 'Material solicitado' } },
+        { id: 'question', automation_id: 'a2', step_type: 'send_message', position: 1,
+          parent_step_id: null, step_config: { text: '¿Activamos tu promoción?' } },
+        { id: 'wait', automation_id: 'a2', step_type: 'wait', position: 2,
+          parent_step_id: null, step_config: { amount: 5, unit: 'minutes' } },
+        { id: 'next', automation_id: 'a2', step_type: 'update_contact_field', position: 3,
+          parent_step_id: null, step_config: { field: 'company', value: 'Seguimiento' } },
+      ],
+    };
+    await runAutomationById({ accountId: ACCOUNT, automationId: 'a1', contactId: 'c1', conversationId: 'chat' });
+    expect(h.state.pendingInserts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ automation_id: 'a2', next_step_position: 3, status: 'pending' }),
+    ]));
+    expect(h.state.updateCalls).toHaveLength(0);
+  });
+
   it('blocks a bounded return when a nested branch contains an automation link', async () => {
     h.state.owned = { id: 'c1' };
     h.state.automations = [automationWithUpdateStep(), { ...automationWithUpdateStep(), id: 'a2' }];
