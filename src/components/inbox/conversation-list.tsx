@@ -38,6 +38,7 @@ import { useCan } from '@/hooks/use-can';
 import { usePendingPaymentCount } from '@/hooks/use-pending-payment-count';
 import { toast } from 'sonner';
 import { isVisibleInInbox } from '@/lib/inbox/cleanup';
+import { createCoalescedRefresh } from '@/lib/inbox/coalesced-refresh';
 import { InboxRecovery } from './inbox-recovery';
 import { GroupedTags } from './grouped-tags';
 import { InboxBulkCleanup } from './inbox-cleanup';
@@ -182,12 +183,13 @@ export function ConversationList({
     onConversationsLoadedRef.current = onConversationsLoaded;
   });
 
+  const historyRefreshRef = useRef<ReturnType<typeof createCoalescedRefresh> | null>(null);
   useEffect(() => {
     const supabase = createClient();
     let cancelled = false;
 
     const abort=new AbortController();
-    (async () => {
+    const refresh = createCoalescedRefresh(async () => {
       const page=async(offset:number):Promise<{conversations:Conversation[];hasMore:boolean;nextOffset:number}>=>{
         const response=await fetch('/api/inbox/conversations/search?browse=1&offset='+offset,{signal:AbortSignal.any([abort.signal,AbortSignal.timeout(30000)])});
         const data=await response.json();if(!response.ok)throw new Error(data.error||'No se pudo cargar el Inbox.');return data;
@@ -214,12 +216,18 @@ export function ConversationList({
       }catch(error){
         if(!cancelled){console.error('Failed to fetch conversations:',error);setLoadError('No se pudo completar la carga. Puedes reintentar sin recargar el CRM.');}
       }finally{if(!cancelled){setLoading(false);setLoadingOlder(false);}}
-    })();    return () => {
-      cancelled = true;abort.abort();
+    });
+    historyRefreshRef.current = refresh;
+    return () => {
+      cancelled = true;refresh.dispose();abort.abort();
+      historyRefreshRef.current = null;
     };
-    // `resyncToken` is included so the parent can force a refetch when
-    // the realtime channel reconnects or the tab regains focus — catches
-    // up on any events sent while the WS was disconnected or throttled.
+  }, []);
+
+  // Reconnects/focus changes must not abort a history pass halfway through
+  // and repeatedly restart at page zero. Queue one complete authorized pass.
+  useEffect(() => {
+    void historyRefreshRef.current?.request();
   }, [resyncToken, labelsRevision, loadAttempt]);
 
   // Tag definitions for the filter picker — refreshed on inbox resynchronization.
