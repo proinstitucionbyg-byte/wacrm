@@ -190,7 +190,9 @@ describe('complete course journey: real catalog, local dispatch → waits → de
       context:{conversation_id:CHAT,message_text:(route.trigger_config as Row).keywords[0],inbound_at:new Date().toISOString()}})
     // A route's existing short wait still finishes before the saved course resumes.
     for(let n=0;saved.status==='cancelled'&&n<10;n++) await tick()
-    expect(saved.status).toBe('pending');expect(saved.next_step_position).toBe(route.name.startsWith('MALLAS')&&(link.step_config as Row).start_step===8?Math.max(position,7):position)
+    const range=link.step_config as Row
+    const followingWait=c.steps.find(s=>s.position>=range.start_step-1&&s.position<=range.end_step-1&&s.step_type==='wait')
+    expect(saved.status).toBe('pending');expect(saved.next_step_position).toBe(Math.max(position,followingWait?.position??range.end_step))
     await finish()
     expect(h.sends.filter(s=>s.mediaUrl===(c.steps[0].step_config as Row).url)).toHaveLength(1)
     expect(h.tables.automation_logs.every(r=>r.status==='success')).toBe(true)
@@ -286,7 +288,7 @@ describe('complete course journey: real catalog, local dispatch → waits → de
   })
   it('several different secondary visits keep one course and its cursor',async()=>{
     const c=setup(0,'11:00');await start(c.id);await tick()
-    const saved=nextPending(),position=saved.next_step_position
+    const saved=nextPending();let expectedPosition=saved.next_step_position
     for(const name of ['MALLAS DE ADMIN (49.90)','CLASES MODELOS DE ADMIN (49.90)','Certificación Admin (49.90)']) {
       const route=snapshot.secondary.find(s=>s.name===name)!
       h.tables.automations.push({...route,account_id:A,user_id:'author',is_active:true,trigger_type:'keyword_match',
@@ -296,7 +298,10 @@ describe('complete course journey: real catalog, local dispatch → waits → de
       await runAutomationsForTrigger({accountId:A,contactId:C,triggerType:'keyword_match',context:{conversation_id:CHAT,
         message_text:text,inbound_at:new Date().toISOString(),inbound_message_id:`click-${route.id}`}})
       for(let n=0;saved.status==='cancelled'&&n<10;n++)await tick()
-      expect(saved.status).toBe('pending');expect(saved.next_step_position).toBe(Math.max(position,7))
+      const range=route.steps.find(s=>s.step_type==='run_automation')!.step_config as Row
+      const followingWait=c.steps.find(s=>s.position>=range.start_step-1&&s.position<=range.end_step-1&&s.step_type==='wait')
+      expectedPosition=Math.max(expectedPosition,followingWait?.position??range.end_step)
+      expect(saved.status).toBe('pending');expect(saved.next_step_position).toBe(expectedPosition)
     }
     await finish();expect(h.sends.filter(s=>s.mediaUrl===(c.steps[0].step_config as Row).url)).toHaveLength(1)
     expect(h.tables.automation_logs.every(r=>r.status==='success')).toBe(true)
