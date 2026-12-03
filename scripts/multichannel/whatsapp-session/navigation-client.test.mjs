@@ -49,3 +49,41 @@ test('a later navigation failure is reported without killing the panel process',
   const Client=navigationSafeClient(Base),client=new Client();let reported=false;client.on('session_error',()=>{reported=true;});
   await client.initialize();await client.inject();assert.equal(reported,true);
 });
+
+test('incoming lookup restores native identifiers before the first send and fails closed when unavailable',async()=>{
+ const calls=[];class Base extends EventEmitter{pupPage={evaluate:async fn=>{calls.push(fn.name);}};async getMessageById(id){calls.push('lookup');return{id:{_serialized:id}};}}
+ const client=new(navigationSafeClient(Base))();const message=await client.getMessageById('false_verified');assert.equal(message.id._serialized,'false_verified');assert.deepEqual(calls,['installMessageModelCompatibility','lookup']);
+ calls.length=0;client.pupPage.evaluate=async()=>{throw Error('page unavailable');};await assert.rejects(client.getMessageById('false_verified'));assert.deepEqual(calls,[]);
+});
+
+test('a stalled media send is quarantined without destroying the linked browser or retrying',async()=>{
+ let sends=0,closed=0,reason;class Base extends EventEmitter{pupPage={evaluate:async(fn,proof)=>fn.name==='snapshotMediaReceipts'?{chatId:'51900000002@c.us',ids:[]}:undefined};pupBrowser={close:async()=>{closed++;}};async sendMessage(){sends++;return new Promise(()=>{});}}
+ const client=new(navigationSafeClient(Base,{mediaSendTimeoutMs:10}))();client.on('session_error',value=>{reason=value;});await assert.rejects(client.sendMessage('51900000002@c.us',{mimetype:'video/mp4',data:'aGVsbG8='}),/timed out/);assert.equal(sends,1);assert.equal(closed,0);assert.equal(reason,'media_send_timeout');
+ await assert.rejects(client.sendMessage('51900000002@c.us','otro mensaje'),/still pending/);assert.equal(sends,1);
+ await assert.rejects(client.getState(),/still pending/);
+});
+
+test('a stalled receipt preflight has a deadline and never calls the provider',async()=>{
+ let sends=0;class Base extends EventEmitter{pupPage={evaluate:async fn=>fn.name==='snapshotMediaReceipts'?new Promise(()=>{}):undefined};async sendMessage(){sends++;}}
+ const client=new(navigationSafeClient(Base,{mediaReadTimeoutMs:10}))();
+ await assert.rejects(client.sendMessage('51900000002@c.us',{mimetype:'video/mp4'}),/receipt preflight timed out/);assert.equal(sends,0);
+});
+
+test('a real provider result is returned immediately without a fallible optional receipt read',async()=>{
+ const sent={id:{_serialized:'true_confirmed'}};class Base extends EventEmitter{pupPage={evaluate:async fn=>{if(fn.name==='takePreparedMediaReceipt')throw Error('Must not delay a confirmed result');return fn.name==='snapshotMediaReceipts'?{chatId:'51900000002@c.us',ids:[]}:undefined;}};async sendMessage(){return sent;}}
+ assert.equal(await new(navigationSafeClient(Base))().sendMessage('51900000002@c.us',{mimetype:'video/mp4'}),sent);
+});
+
+test('every connected state check reinstalls media protection after a native page reinjection',async()=>{
+ let checks=0,protectedPage=false;class Base extends EventEmitter{pupPage={evaluate:async fn=>{assert.equal(fn.name,'installMediaModelCompatibility');protectedPage=true;checks++;}};async getState(){return'CONNECTED';}}
+ const client=new(navigationSafeClient(Base))();await client.getState();assert.equal(protectedPage,true);
+ protectedPage=false;await client.getState();assert.equal(protectedPage,true);assert.equal(checks,2);
+});
+
+test('a late provider completion releases quarantine without repeating the original send',async()=>{
+ let complete,sends=0;class Base extends EventEmitter{pupPage={evaluate:async fn=>fn.name==='snapshotMediaReceipts'?{chatId:'51900000002@c.us',ids:[]}:undefined};async getState(){return'CONNECTED';}sendMessage(){sends++;return new Promise(resolve=>{complete=resolve;});}}
+ const client=new(navigationSafeClient(Base,{mediaSendTimeoutMs:10}))();client.on('session_error',()=>{});
+ await assert.rejects(client.sendMessage('51900000002@c.us',{mimetype:'video/mp4'}),/timed out/);
+ complete({id:{_serialized:'true_late_provider_id'}});await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(await client.getState(),'CONNECTED');assert.equal(sends,1);
+});
