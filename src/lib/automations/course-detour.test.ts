@@ -40,10 +40,19 @@ function fixture(){
  return {db,state,restore}
 }
 describe('saved course detours',()=>{
- it('does not jump over unrelated earlier course material',async()=>{
+ it('advances an earlier wait of the same course after the student requests a later material',async()=>{
   const {db,state}=fixture();state.automation_pending_executions[1].next_step_position=5;
   await advanceMaterialCheckpoint(db,{account:'a',contact:'c',chat:'chat',automationId:'course',checkpoint,nextPosition:29,minimumPosition:27,now:NOW});
-  expect(state.automation_pending_executions[1].next_step_position).toBe(5);
+  expect(state.automation_pending_executions[1].next_step_position).toBe(29);
+  expect(state.automation_pending_executions[0].next_step_position).toBe(3);
+ });
+ it.each(['Administrativo','Inicial','Recursos','Farmacia','Nutrición'])('never returns %s to malla after answering Office',async(courseName)=>{
+  const {db,state}=fixture();const courseId='course-'+courseName;
+  state.automation_pending_executions[1].automation_id=courseId;state.automation_pending_executions[1].next_step_position=5;
+  state.automation_pending_executions.push({...state.automation_pending_executions[1],id:'different-course',automation_id:'other',next_step_position:5});
+  await advanceMaterialCheckpoint(db,{account:'a',contact:'c',chat:'chat',automationId:courseId,checkpoint:{...checkpoint,pending_ids:[...checkpoint.pending_ids,'different-course']},nextPosition:30,minimumPosition:27,now:NOW});
+  expect(state.automation_pending_executions[1]).toMatchObject({next_step_position:30,status:'cancelled'});
+  expect(state.automation_pending_executions[2].next_step_position).toBe(5);
  });
  it('after requested material, begins the next saved wait now without reusing the old unanswered timer',async()=>{
   const {db,state}=fixture();state.automation_pending_executions[1].next_step_position=5;
