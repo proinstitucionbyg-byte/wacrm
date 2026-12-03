@@ -5,6 +5,17 @@ import { currentSessionCommand } from './session-command-context';
 import {latestSessionOrigin} from './session-origin';
 import {normalizeSessionMedia,isSignedEnrollmentDocument,type SessionMedia} from '../../../scripts/multichannel/whatsapp-session/session-media.mjs';
 
+/** A duplicate may already have its native provider ID. Keep the queue job
+ * reference so delivery checks can recognize its confirmed receipt. */
+function queuedDeliveryReference(data: unknown): string | null {
+  if (!data || typeof data !== 'object') return null;
+  const result = data as { message_id?: unknown; job_id?: unknown };
+  if (typeof result.message_id !== 'string' || !result.message_id) return null;
+  if (result.message_id.startsWith('waweb-job:')) return result.message_id;
+  return typeof result.job_id === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(result.job_id)
+    ? `waweb-job:${result.job_id}` : null;
+}
+
 /** Prevents an unimplemented session channel from silently falling back to
  * the account's Meta Cloud number. The lookup stays dormant until the bridge
  * flag is enabled after its schema migration is applied. */
@@ -77,8 +88,9 @@ export async function enqueueSessionTextIfRequired(
     if (senderLine) {
       const dedupKey = createHash('sha256').update(args.idempotencyKey ?? command.requestId + '\0' + args.text + '\0' + JSON.stringify(args.media ?? args.menuOptions ?? null)).digest('hex');
       const {data, error} = await db.rpc('enqueue_whatsapp_session_command', {p_account_id: args.accountId, p_conversation_id: args.conversationId, p_line_key: senderLine, p_command_id: command.requestId, p_body: args.text, p_dedup_key: dedupKey, p_media: args.media ?? null, p_options: args.menuOptions ?? null});
-      if (error || typeof data?.message_id !== 'string' || !data.message_id.startsWith('waweb-job:')) throw Error('No se pudo guardar el bloque seleccionado. Revisa la conexión y sus permisos antes de repetirlo.');
-      return {whatsapp_message_id: data.message_id};
+      const reference = queuedDeliveryReference(data);
+      if (error || !reference) throw Error('No se pudo guardar el bloque seleccionado. Revisa la conexión y sus permisos antes de repetirlo.');
+      return {whatsapp_message_id: reference};
     }
   }
   if (!lineKey) {
@@ -87,8 +99,9 @@ export async function enqueueSessionTextIfRequired(
     if(!source?.message_id)throw Error('No se confirmó la consulta original para soporte.');
     const dedupKey=createHash('sha256').update(args.idempotencyKey??`${source.message_id}\0${args.text}\0${JSON.stringify(args.media??args.menuOptions??null)}`).digest('hex');
     const {data,error}=await db.rpc(args.media?'enqueue_whatsapp_session_media':'enqueue_cloud_support_reply',args.media?{p_account_id:args.accountId,p_conversation_id:args.conversationId,p_line_key:supportLine,p_inbound_provider_message_id:source.message_id,p_body:args.text,p_dedup_key:dedupKey,p_media:args.media,p_cloud_source:true}:{p_account_id:args.accountId,p_conversation_id:args.conversationId,p_line_key:supportLine,p_provider_id:source.message_id,p_body:args.text,p_dedup_key:dedupKey,p_sender_id:null,p_options:args.menuOptions??null});
-    if(error||typeof data?.message_id!=='string')throw Error('No se pudo guardar la respuesta por soporte; no se enviará por Cloud.');
-    return {whatsapp_message_id:data.message_id};
+    const reference=queuedDeliveryReference(data);
+    if(error||!reference)throw Error('No se pudo guardar la respuesta por soporte; no se enviará por Cloud.');
+    return {whatsapp_message_id:reference};
   }
   if (process.env.MULTICHANNEL_WHATSAPP_SESSION_SEND_ENABLED !== 'true') {
     throw new Error(`La conversación pertenece a la sesión ${lineKey}; la salida aún no está habilitada.`);
@@ -115,10 +128,11 @@ export async function enqueueSessionTextIfRequired(
     ...(args.menuOptions?{p_options:args.menuOptions}:{}),
     ...(args.media?{p_media:args.media}:{}),
   });
-  if (error || typeof data?.message_id !== 'string' || !data.message_id.startsWith('waweb-job:')) {
+  const reference = queuedDeliveryReference(data);
+  if (error || !reference) {
     throw new Error('No se pudo encolar la respuesta en su sesión WhatsApp.');
   }
-  return { whatsapp_message_id: data.message_id };
+  return { whatsapp_message_id: reference };
 }
 
 /** Use the same source receipt and queue for files. Cloud-origin sales retain

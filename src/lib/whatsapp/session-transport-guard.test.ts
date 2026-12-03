@@ -50,6 +50,26 @@ describe('enqueueSessionTextIfRequired', () => {
     return { from: vi.fn((table: string) => table === 'whatsapp_session_inbound_receipts' ? receiptQuery : query), query, receiptQuery, rpc: vi.fn().mockResolvedValue(queueResult) };
   }
 
+  it.each([false,true])('recognizes an already delivered duplicate without resending (prepared=%s)',async prepared=>{
+    process.env.MULTICHANNEL_WHATSAPP_SESSION_BRIDGE_ENABLED='true';
+    process.env.MULTICHANNEL_WHATSAPP_SESSION_SEND_ENABLED='true';
+    const jobId='be409e66-e8dd-4a0b-9bd7-a5f2e08be86e';
+    const db=enqueueDb({data:{id:'in',whatsapp_session_line_key:'WA-SOPORTE'},error:null});
+    db.rpc.mockResolvedValue({data:{job_id:jobId,message_id:'true_190246163615784@lid_3EB0F1CB954EF5FA0DD506',duplicate:true},error:null});
+    const send=()=>enqueueSessionTextIfRequired(db as never,{accountId:'account',conversationId:'conversation',text:'Pregunta confirmada',menuOptions:[{id:'btn_1',title:'Continuar'}]});
+    const result=prepared?await withSessionCommand({accountId:'account',conversationId:'conversation',requestId:'command'},send):await send();
+    expect(result).toEqual({whatsapp_message_id:`waweb-job:${jobId}`});
+    expect(db.rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a provider receipt that has no valid queue job identity',async()=>{
+    process.env.MULTICHANNEL_WHATSAPP_SESSION_BRIDGE_ENABLED='true';
+    process.env.MULTICHANNEL_WHATSAPP_SESSION_SEND_ENABLED='true';
+    const db=enqueueDb({data:{id:'in',whatsapp_session_line_key:'WA-SOPORTE'},error:null});
+    db.rpc.mockResolvedValue({data:{message_id:'true_provider_receipt',job_id:'invalid'},error:null});
+    await expect(enqueueSessionTextIfRequired(db as never,{accountId:'account',conversationId:'conversation',text:'Hola'})).rejects.toThrow();
+  });
+
   it('queues text on the source line with the latest inbound id and stable dedup key', async () => {
     process.env.MULTICHANNEL_WHATSAPP_SESSION_BRIDGE_ENABLED = 'true';
     process.env.MULTICHANNEL_WHATSAPP_SESSION_SEND_ENABLED = 'true';
