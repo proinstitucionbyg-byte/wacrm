@@ -56,7 +56,7 @@ export function startCrmManagement({accountId,origin,token,manager,qrToDataUrl,f
  if(url.protocol!=='https:'||url.username||url.password||url.pathname!=='/'||url.search||url.hash||!/^wcm_[a-f0-9]{64}$/.test(token??'')||!UUID.test(accountId)||!Number.isInteger(pollMs)||pollMs<1000)throw Error('Configuración de gestión inválida.');
  const endpoint=new URL('/api/multichannel/whatsapp/manage',url);
  let stopped=false,timer,wake,completed,failures=0,inFlight=null;
- const wait=()=>new Promise(resolve=>{wake=resolve;timer=setTimeout(()=>{wake=undefined;resolve();},pollMs);});
+ const wait=()=>new Promise(resolve=>{wake=resolve;timer=setTimeout(()=>{wake=undefined;resolve();},Math.min(30000,pollMs*(failures>=maxFailures?2:1)));});
  const loop=(async()=>{while(!stopped){let flushReadResult=false;try{
   const lines=await managementSnapshot(manager,qrToDataUrl);
   const response=await fetchImpl(endpoint,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},signal:AbortSignal.timeout(20000),body:JSON.stringify({lines,...(completed?{completed}:{})})});
@@ -74,6 +74,8 @@ export function startCrmManagement({accountId,origin,token,manager,qrToDataUrl,f
    })();
   }
   failures=0;if(completed&&['group_list','group_details'].includes(data.command?.operation))flushReadResult=true;
- }catch{failures++;onError();if(failures>=maxFailures){onFatal();return;}}if(!stopped&&!flushReadResult)await wait();}})();
+ // CRM transport failure is not WhatsApp authentication loss. Retain the
+ // browsers, pending command result and journals while retrying the bridge.
+ }catch{failures++;onError();}if(!stopped&&!flushReadResult)await wait();}})();
  return {async stop(){stopped=true;clearTimeout(timer);wake?.();await loop;await inFlight;}};
 }

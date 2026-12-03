@@ -83,10 +83,12 @@ test('a lost command acknowledgement is retried without executing the action aga
  await Promise.race([done,new Promise((_,reject)=>setTimeout(()=>reject(Error('No retry')),4000))]);
  await poller.stop();assert.equal(calls,1);
 });
-test('management watchdog requests a safe process restart after sustained CRM failures',async()=>{
- let fatal=0,errors=0;
+test('sustained CRM failure keeps linked sessions alive and resumes the bridge without a restart',async()=>{
+ let fatal=0,errors=0,requests=0,recovered;
+ const done=new Promise(resolve=>{recovered=resolve;});
  const poller=startCrmManagement({accountId,origin:'https://crm.example.test',token:'wcm_'+'a'.repeat(64),manager:{list:()=>[]},qrToDataUrl:async()=>null,pollMs:1000,maxFailures:2,
-  fetchImpl:async()=>{throw Error('offline')},onError:()=>errors++,onFatal:()=>fatal++});
- await new Promise(resolve=>setTimeout(resolve,2300));await poller.stop();
- assert.equal(errors,2);assert.equal(fatal,1);
+  fetchImpl:async()=>{if(++requests<=3)throw Error('offline');recovered();return Response.json({accountId,command:null});},onError:()=>errors++,onFatal:()=>fatal++});
+ try{await Promise.race([done,new Promise((_,reject)=>setTimeout(()=>reject(Error('Bridge stopped retrying')),8000))]);}
+ finally{await poller.stop();}
+ assert.equal(errors,3);assert.equal(fatal,0);assert.equal(requests,4);
 });
